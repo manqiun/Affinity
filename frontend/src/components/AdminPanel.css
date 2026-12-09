@@ -1,0 +1,126 @@
+.admin-shell {
+  max-width: 900px;
+}
+.admin-header-actions,
+.admin-list-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.admin-list-title {
+  width: 100%;
+  flex-wrap: wrap;
+}
+.admin-login {
+  max-width: 560px;
+  width: 100%;
+  margin: 24px auto;
+}
+.admin-login form {
+  display: grid;
+  gap: 12px;
+  width: 100%;
+}
+.admin-login a {
+  color: #c5a6ff;
+  font-size: 14px;
+}
+.admin-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  width: 100%;
+}
+.admin-stats > div,
+.admin-meta,
+.admin-message {
+  background: #14111e;
+  border: 1px solid #332c48;
+  border-radius: 14px;
+  padding: 16px;
+  min-width: 0;
+}
+.admin-stats strong {
+  display: block;
+  color: #c5a6ff;
+  font-size: 30px;
+}
+.admin-stats small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.admin-reports,
+.admin-evidence {
+  display: grid;
+  gap: 10px;
+  width: 100%;
+}
+.admin-report {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  text-align: left;
+  width: 100%;
+  padding: 16px;
+}
+.admin-report small,
+.admin-report strong {
+  display: block;
+}
+.admin-status {
+  font-size: 13px;
+  color: #a09ab1;
+}
+.admin-status.pending {
+  color: #e0b876;
+}
+.admin-status.resolved {
+  color: #8dd5b3;
+}
+.admin-status.rejected {
+  color: #ff9cb8;
+}
+.admin-meta {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+.admin-message p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: #f4f0ff;
+  margin: 8px 0;
+}
+.admin-message small {
+  overflow-wrap: anywhere;
+}
+.admin-sender {
+  color: #c5a6ff !important;
+}
+.admin-detail h2 {
+  font-size: 18px;
+}
+.admin-detail .actions {
+  width: 100%;
+  justify-content: flex-end;
+}
+@media (max-width: 520px) {
+  .admin-stats > div {
+    padding: 9px;
+  }
+  .admin-stats strong {
+    font-size: 23px;
+  }
+  .admin-stats small {
+    font-size: 11px;
+  }
+  .admin-header-actions {
+    flex-wrap: wrap;
+  }
+  .admin-report {
+    padding: 12px;
+  }
+}

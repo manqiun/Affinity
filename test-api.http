@@ -1,0 +1,59 @@
+﻿
+### Получение каталога интересов
+GET http://localhost:5000/api/interests
+
+### Создание анонимной сессии
+POST http://localhost:5000/api/sessions
+Content-Type: application/json
+
+{
+  "nickname": "TestUser01"
+}
+
+### Получение выбранных интересов
+GET http://localhost:5000/api/users/me/interests
+Cookie: affinity_session={{sessionToken}}
+
+### Выбор интересов
+PUT http://localhost:5000/api/users/me/interests
+Content-Type: application/json
+
+{
+  "interestIds": [1, 2, 6]
+}
+
+### Проверка сохранения
+GET http://localhost:5000/api/users/me/interests
+
+### Изменение интересов
+PUT http://localhost:5000/api/users/me/interests
+Content-Type: application/json
+
+{
+  "interestIds": [4, 6, 12]
+}
+
+### Попытка выбрать повторяющиеся интересы
+PUT http://localhost:5000/api/users/me/interests
+Content-Type: application/json
+
+{
+  "interestIds": [1, 1, 2]
+}
+
+### Попытка выбрать несуществующий интерес
+PUT http://localhost:5000/api/users/me/interests
+Content-Type: application/json
+
+{
+  "interestIds": [999]
+}
+
+### Попытка сохранить пустой список
+PUT http://localhost:5000/api/users/me/interests
+Content-Type: application/json
+
+{
+  "interestIds": []
+}
+

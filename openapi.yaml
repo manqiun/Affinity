@@ -1,0 +1,1164 @@
+openapi: 3.0.3
+info:
+  title: Affinity API
+  version: 1.1.0
+  description: |
+    Проект REST API анонимного текстового чата-рулетки Affinity.
+    Выбран второй уровень зрелости REST по Ричардсону: ресурсные URL,
+    GET/POST/PUT/PATCH/DELETE по смыслу операции и стандартные HTTP-статусы.
+
+    Контракт REST API итерации 03_core. Сообщения сохраняются в PostgreSQL,
+    SignalR доставляет уведомления об изменениях. Административная панель
+    /admin использует существующие защищённые методы Admin.
+
+    Правила SignalR описаны в x-signalr-contract в конце файла.
+    Все даты и время возвращаются в UTC в формате RFC 3339.
+servers:
+  - url: http://localhost:5000
+    description: Локальная разработка
+security:
+  - sessionCookie: []
+tags:
+  - name: Sessions
+    description: Анонимная сессия
+  - name: Interests
+    description: Каталог и выбор интересов
+  - name: Matching
+    description: Очередь поиска собеседника
+  - name: Chats
+    description: Временные и сохранённые чаты
+  - name: SaveRequests
+    description: Взаимное согласие на сохранение знакомства
+  - name: Reports
+    description: Жалобы участников
+  - name: Admin
+    description: Модерация через защищённый API, в том числе из панели /admin
+paths:
+  /api/sessions:
+    post:
+      tags: [ Sessions ]
+      operationId: createAnonymousSession
+      summary: Создать или продлить анонимную сессию
+      description: |
+        При действительной cookie возвращает существующего
+        пользователя (200) и продлевает сессию на 30 дней.
+
+        Если действительной cookie нет, для создания новой
+        сессии требуется nickname (201).
+
+        Nickname должен быть уникальным без учёта регистра,
+        содержать от 3 до 24 символов: буквы, цифры
+        и знак подчёркивания.
+
+        Сервер создаёт пользователя с UUID и сессию,
+        сохраняет хеш секретного токена в PostgreSQL.
+
+        Токен передаётся через HttpOnly cookie affinity_session с атрибутами
+        SameSite=Lax, Path=/, Expires и Max-Age=2592000. Secure включён вне
+        Development, но отключён для локальной разработки через HTTP.
+
+        Проверка Origin для изменяющих запросов предусмотрена в целевой
+        архитектуре, но пока не реализована. Production использует HTTPS.
+      security: [ ]
+      requestBody:
+        required: false
+        description: |
+          Nickname обязателен при создании новой сессии.
+          При продлении существующей сессии тело не требуется.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateSessionRequest'
+            example:
+              nickname: moonlight
+      responses:
+        '200':
+          description: Существующая сессия продлена
+          headers:
+            Set-Cookie:
+              description: Обновлённая cookie affinity_session
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionResponse'
+        '201':
+          description: Созданы пользователь и анонимная сессия
+          headers:
+            Set-Cookie:
+              description: |
+                Cookie affinity_session с атрибутами
+                HttpOnly, SameSite=Lax, Path=/, Expires и Max-Age=2592000.
+                Secure включён вне Development (отключён на локальном HTTP).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+
+  /api/interests:
+    get:
+      tags: [Interests]
+      operationId: listInterests
+      summary: Получить фиксированный каталог интересов
+      security: []
+      responses:
+        '200':
+          description: Каталог из 15 доступных интересов
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InterestCatalog'
+              example:
+                interests:
+                  - {id: 1, name: Музыка}
+                  - {id: 2, name: Кино}
+                  - {id: 3, name: Сериалы}
+                  - {id: 4, name: Книги}
+                  - {id: 5, name: Видеоигры}
+                  - {id: 6, name: Программирование}
+                  - {id: 7, name: Технологии}
+                  - {id: 8, name: Спорт}
+                  - {id: 9, name: Путешествия}
+                  - {id: 10, name: Искусство}
+                  - {id: 11, name: Психология}
+                  - {id: 12, name: Наука}
+                  - {id: 13, name: Мода}
+                  - {id: 14, name: Кулинария}
+                  - {id: 15, name: Изучение языков}
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/users/me/interests:
+    get:
+      tags: [Interests]
+      operationId: getMyInterests
+      summary: Получить выбранные интересы
+      responses:
+        '200':
+          description: Выбранные интересы пользователя
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InterestSelection'
+              example:
+                interestIds: [1, 6, 7]
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    put:
+      tags: [Interests]
+      operationId: replaceMyInterests
+      summary: Заменить набор интересов целиком
+      description: |
+        Набор должен содержать от одного до пяти различных ID из каталога.
+        Во время поиска или активного случайного чата изменение запрещено (409).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InterestSelectionInput'
+            example:
+              interestIds: [1, 6, 7]
+      responses:
+        '200':
+          description: Интересы заменены
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InterestSelection'
+              example:
+                interestIds: [1, 6, 7]
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/match-searches:
+    post:
+      tags: [Matching]
+      operationId: createMatchSearch
+      summary: Создать текущую заявку на подбор собеседника
+      description: |
+        Обычный запуск требует состояния idle, выбранных интересов и активного SignalR-соединения.
+        Необязательный nextChatId означает нажатие «Следующий»: сервер под общей блокировкой одного экземпляра
+        завершает указанный активный временный чат и создаёт поиск только
+        для инициатора; для второго участника новый поиск не запускается.
+        Совпадения выбираются по максимальному числу общих интересов,
+        при равенстве — по времени ожидания.
+        Допускается не более одного активного поиска или временного чата на пользователя.
+        Некорректный nextChatId или отсутствие соединения возвращают 409.
+        При немедленном подборе заявка уже может отсутствовать; клиент проверяет активный чат.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateMatchSearch'
+            examples:
+              start:
+                summary: Обычный поиск
+                value: {}
+              next:
+                summary: Следующий собеседник
+                value:
+                  nextChatId: 22222222-2222-4222-8222-222222222222
+      responses:
+        '201':
+          description: Поиск создан
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatchSearch'
+              example:
+                id: 33333333-3333-4333-8333-333333333333
+                status: searching
+                expanded: false
+                startedAt: '2026-11-07T12:00:00Z'
+                canExpandAt: '2026-11-07T12:00:30Z'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/match-searches/current:
+    get:
+      tags: [Matching]
+      operationId: getCurrentMatchSearch
+      summary: Получить состояние текущего поиска
+      description: |
+        Возвращает 200, только пока заявка находится в активной очереди.
+        После успешного создания пары заявка удаляется; как и после отмены,
+        GET возвращает 404. Текущий чат восстанавливается через GET /api/chats/active.
+        Поле canExpandAt позволяет клиенту показать предложение расширить
+        поиск по наступлении 30 секунд, без отдельного SignalR-события.
+      responses:
+        '200':
+          description: Текущий поиск
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatchSearch'
+              example:
+                id: 33333333-3333-4333-8333-333333333333
+                status: searching
+                expanded: false
+                startedAt: '2026-11-07T12:00:00Z'
+                canExpandAt: '2026-11-07T12:00:30Z'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    patch:
+      tags: [Matching]
+      operationId: expandCurrentMatchSearch
+      summary: Разрешить поиск без общих интересов
+      description: |
+        expanded=true разрешается не ранее чем через 30 секунд ожидания.
+        Клиент показывает кнопку по canExpandAt из ответа поиска;
+        сервер повторно проверяет срок и наличие SignalR-соединения при PATCH.
+        Пара с нулём общих интересов создаётся только если оба участника
+        добровольно включили расширенный поиск. Приоритет общих интересов сохраняется.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExpandMatchSearch'
+            example:
+              expanded: true
+      responses:
+        '200':
+          description: Расширенный поиск включён
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatchSearch'
+              example:
+                id: 33333333-3333-4333-8333-333333333333
+                status: searching
+                expanded: true
+                startedAt: '2026-11-07T12:00:00Z'
+                canExpandAt: '2026-11-07T12:00:30Z'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    delete:
+      tags: [Matching]
+      operationId: cancelCurrentMatchSearch
+      summary: Удалить заявку из очереди поиска
+      responses:
+        '204':
+          description: Поиск отменён; тело отсутствует
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/chats:
+    get:
+      tags: [Chats]
+      operationId: listSavedChats
+      summary: Получить список сохранённых знакомств
+      description: Активный временный чат в этот список не входит.
+      responses:
+        '200':
+          description: Сохранённые чаты текущего пользователя
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatList'
+
+              example:
+                chats:
+                  - id: 44444444-4444-4444-8444-444444444444
+                    peerNickname: coffee_addict
+                    status: saved
+                    startedAt: '2026-11-07T12:00:00Z'
+                    endedAt: null
+
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/chats/active:
+    get:
+      tags: [Chats]
+      operationId: getActiveChat
+      summary: Восстановить текущий активный временный чат
+      description: |
+        По действительной affinity_session cookie определяет пользователя
+        и возвращает его активный временный чат. Не принимает userId.
+        Используется при перезагрузке страницы и переподключении SignalR.
+        Если чат завершён или сохранён, активного временного чата нет.
+        После получения chatId клиент загружает историю через
+        GET /api/chats/{chatId}/messages.
+      responses:
+        '200':
+          description: Активный временный чат пользователя
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Chat'
+              example:
+                id: 22222222-2222-4222-8222-222222222222
+                peerNickname: coffee_addict
+                status: active
+                startedAt: '2026-11-07T12:00:00Z'
+                endedAt: null
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/chats/{chatId}:
+    parameters:
+      - $ref: '#/components/parameters/ChatId'
+    get:
+      tags: [Chats]
+      operationId: getChat
+      summary: Получить метаданные доступного чата
+      description: Доступ разрешён только участникам.
+      responses:
+        '200':
+          description: Метаданные чата
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Chat'
+              example:
+                id: 22222222-2222-4222-8222-222222222222
+                peerNickname: coffee_addict
+                status: active
+                startedAt: '2026-11-07T12:00:00Z'
+                endedAt: null
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    delete:
+      tags: [Chats]
+      operationId: deleteChat
+      summary: Завершить временный чат или удалить сохранённое знакомство
+      description: |
+        Завершение временного чата удаляет его сообщения после проверки,
+        что нет открытых жалоб и взаимного сохранения.
+        Удаление сохранённого знакомства закрывает его для обоих участников
+        и удаляет историю, кроме материалов незакрытых жалоб.
+        Удалять отдельные сообщения пользователь не может.
+      responses:
+        '204':
+          description: Чат завершён либо знакомство удалено; тело отсутствует
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/chats/{chatId}/messages:
+    parameters:
+      - $ref: '#/components/parameters/ChatId'
+    get:
+      tags: [Chats]
+      operationId: listChatMessages
+      summary: Прочитать сообщения доступного чата
+      description: |
+        Временная история доступна участникам лишь пока чат активен
+        (или временно сохранена сервером для рассмотрения жалобы — без
+        предоставления доступа бывшим участникам после завершения).
+        История взаимно сохранённого чата доступна до удаления знакомства.
+      responses:
+        '200':
+          description: История сообщений в хронологическом порядке
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageList'
+              example:
+                messages:
+                  - id: 55555555-5555-4555-8555-555555555555
+                    chatId: 22222222-2222-4222-8222-222222222222
+                    senderId: 11111111-1111-4111-8111-111111111111
+                    text: Привет! Тоже любишь программирование?
+                    sentAt: '2026-11-07T12:01:00Z'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    post:
+      tags: [Chats]
+      operationId: createChatMessage
+      summary: Отправить сообщение в активный временный или сохранённый чат
+      description: |
+        Сообщение сохраняется в PostgreSQL до подтверждения отправки.
+        Отправлять сообщения могут только участники. Длина исходного
+        текста до trim не превышает 2000 Unicode code points, включая
+        пробельные символы по краям. После trim текст должен быть непустым.
+        Emoji разрешены. Повторный POST после потери ответа может создать
+        дубликат: строгая идемпотентность отправки сообщений не гарантируется.
+        После успешной записи сервер уведомляет участников по SignalR.
+        Сообщения временного чата впоследствии удаляются по правилам PRD.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateChatMessage'
+            example:
+              text: Привет! Тоже любишь программирование?
+      responses:
+        '201':
+          description: Сообщение сохранено
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+              example:
+                id: 55555555-5555-4555-8555-555555555555
+                chatId: 22222222-2222-4222-8222-222222222222
+                senderId: 11111111-1111-4111-8111-111111111111
+                text: Привет! Тоже любишь программирование?
+                sentAt: '2026-11-07T12:01:00Z'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/chats/{chatId}/save-requests:
+    parameters:
+      - $ref: '#/components/parameters/ChatId'
+    get:
+      tags: [SaveRequests]
+      operationId: getCurrentSaveRequest
+      summary: Получить ожидающее предложение сохранения знакомства
+      description: |
+        Возвращает текущее предложение со статусом pending участнику
+        активного временного чата либо 404, если ожидающего предложения нет.
+        После переподключения клиент сравнивает initiatedById с UUID
+        текущего пользователя и определяет, кто может ответить.
+      responses:
+        '200':
+          description: Ожидающее предложение найдено
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SaveRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    post:
+      tags: [SaveRequests]
+      operationId: createSaveRequest
+      summary: Предложить взаимное сохранение знакомства
+      description: |
+        Доступно только в активном временном чате.
+        Создаётся одно ожидающее предложение на чат.
+        Если оба участника создают предложение одновременно, сервер
+        атомарно фиксирует взаимное согласие и сохраняет чат ровно один раз.
+        Если предложение уже ожидает ответа другого участника, его
+        повторное создание инициатором не допускается (409).
+        После отказа повторная попытка в том же временном чате запрещена.
+      responses:
+        '201':
+          description: Предложение создано и ожидает решения второго участника
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SaveRequest'
+              example:
+                id: 66666666-6666-4666-8666-666666666666
+                chatId: 22222222-2222-4222-8222-222222222222
+                initiatedById: 11111111-1111-4111-8111-111111111111
+                status: pending
+                createdAt: '2026-11-07T12:02:00Z'
+                chatSaved: false
+        '200':
+          description: Одновременные согласия привели к сохранению чата
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SaveRequest'
+              example:
+                id: 66666666-6666-4666-8666-666666666666
+                chatId: 22222222-2222-4222-8222-222222222222
+                initiatedById: 11111111-1111-4111-8111-111111111111
+                status: accepted
+                createdAt: '2026-11-07T12:02:00Z'
+                chatSaved: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/chats/{chatId}/save-requests/{requestId}:
+    parameters:
+      - $ref: '#/components/parameters/ChatId'
+      - $ref: '#/components/parameters/SaveRequestId'
+    patch:
+      tags: [SaveRequests]
+      operationId: respondToSaveRequest
+      summary: Принять или отклонить предложение сохранения
+      description: |
+        Решение может принять только второй участник активного чата.
+        accepted сохраняет весь чат и историю; declined запрещает
+        повторное предложение в рамках этой временной сессии.
+        При завершении временного чата pending автоматически отменяется.
+        Изменение статуса и сохранение истории выполняются транзакционно.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SaveRequestDecision'
+            example:
+              decision: accepted
+      responses:
+        '200':
+          description: Решение зафиксировано
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SaveRequest'
+              example:
+                id: 66666666-6666-4666-8666-666666666666
+                chatId: 22222222-2222-4222-8222-222222222222
+                initiatedById: 11111111-1111-4111-8111-111111111111
+                status: accepted
+                createdAt: '2026-11-07T12:02:00Z'
+                chatSaved: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/reports:
+    post:
+      tags: [Reports]
+      operationId: createReport
+      summary: Отправить жалобу на участника или конкретное сообщение
+      description: |
+        В активном временном чате жалуются на собеседника, передавая
+        chatId и reason (без messageId); не более одной жалобы от
+        участника за временный чат. В сохранённом чате обязательны
+        chatId, messageId и reason. Жалоба на своё сообщение запрещена.
+        История временного чата либо доказательства для сохранённого чата
+        удерживаются до рассмотрения всех связанных открытых жалоб.
+        Автоматической блокировки не происходит.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateReport'
+            examples:
+              temporaryChat:
+                summary: Жалоба на собеседника во временном чате
+                value:
+                  chatId: 22222222-2222-4222-8222-222222222222
+                  reason: spam
+              savedMessage:
+                summary: Жалоба на конкретное сообщение в сохранённом чате
+                value:
+                  chatId: 44444444-4444-4444-8444-444444444444
+                  messageId: 55555555-5555-4555-8555-555555555555
+                  reason: insults
+      responses:
+        '201':
+          description: Жалоба создана, доказательства защищены от очистки
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Report'
+              example:
+                id: 77777777-7777-4777-8777-777777777777
+                chatId: 22222222-2222-4222-8222-222222222222
+                messageId: null
+                reason: spam
+                status: pending
+                createdAt: '2026-11-07T12:05:00Z'
+                reviewedAt: null
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/admin/reports:
+    get:
+      tags: [Admin]
+      operationId: listReportsForModeration
+      summary: Получить жалобы для модерации
+      security:
+        - adminKey: []
+      responses:
+        '200':
+          description: Список жалоб
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReportList'
+              example:
+                reports:
+                  - id: 77777777-7777-4777-8777-777777777777
+                    chatId: 22222222-2222-4222-8222-222222222222
+                    messageId: null
+                    reason: spam
+                    status: pending
+                    createdAt: '2026-11-07T12:05:00Z'
+                    reviewedAt: null
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/admin/reports/{reportId}:
+    parameters:
+      - $ref: '#/components/parameters/ReportId'
+    get:
+      tags: [Admin]
+      operationId: getReportForModeration
+      summary: Получить жалобу и доказательства
+      security:
+        - adminKey: []
+      responses:
+        '200':
+          description: Жалоба с доказательствами
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReportDetail'
+              example:
+                report:
+                  id: 77777777-7777-4777-8777-777777777777
+                  chatId: 22222222-2222-4222-8222-222222222222
+                  messageId: null
+                  reason: spam
+                  status: pending
+                  createdAt: '2026-11-07T12:05:00Z'
+                  reviewedAt: null
+                evidence:
+                  - id: 55555555-5555-4555-8555-555555555555
+                    chatId: 22222222-2222-4222-8222-222222222222
+                    senderId: 11111111-1111-4111-8111-111111111111
+                    text: Рекламная рассылка
+                    sentAt: '2026-11-07T12:04:00Z'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    patch:
+      tags: [Admin]
+      operationId: reviewReport
+      summary: Завершить рассмотрение жалобы
+      description: |
+        Статус можно изменить с pending на resolved или rejected.
+        После решения доказательства удаляются, если не нужны другой
+        открытой жалобе. Метаданные рассмотренной жалобы остаются.
+      security:
+        - adminKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReviewReport'
+            example:
+              status: resolved
+      responses:
+        '200':
+          description: Жалоба рассмотрена
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Report'
+              example:
+                id: 77777777-7777-4777-8777-777777777777
+                chatId: 22222222-2222-4222-8222-222222222222
+                messageId: null
+                reason: spam
+                status: resolved
+                createdAt: '2026-11-07T12:05:00Z'
+                reviewedAt: '2026-11-07T13:10:00Z'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: affinity_session
+      description: Анонимная сессия, выдаваемая в HttpOnly cookie; в production только HTTPS.
+    adminKey:
+      type: apiKey
+      in: header
+      name: X-Admin-Key
+      description: Секрет администратора из переменных окружения.
+  parameters:
+    ChatId:
+      name: chatId
+      in: path
+      required: true
+      description: UUID чата
+      schema: {type: string, format: uuid}
+      example: 22222222-2222-4222-8222-222222222222
+    SaveRequestId:
+      name: requestId
+      in: path
+      required: true
+      description: UUID предложения сохранения
+      schema: {type: string, format: uuid}
+      example: 66666666-6666-4666-8666-666666666666
+    ReportId:
+      name: reportId
+      in: path
+      required: true
+      description: UUID жалобы
+      schema: {type: string, format: uuid}
+      example: 77777777-7777-4777-8777-777777777777
+  schemas:
+    CreateSessionRequest:
+      type: object
+      additionalProperties: false
+      required: [nickname]
+      properties:
+        nickname:
+          type: string
+          minLength: 3
+          maxLength: 24
+          pattern: '^[A-Za-zА-Яа-яЁё0-9_]{3,24}$'
+          description: |
+            Псевдоним пользователя.
+            Уникальность проверяется без учёта регистра.
+          example: moonlight
+
+
+    SessionResponse:
+      type: object
+      additionalProperties: false
+      required: [ userId, nickname, expiresAt ]
+      properties:
+        userId:
+          type: string
+          format: uuid
+        nickname:
+          type: string
+          minLength: 3
+          maxLength: 24
+          example: moonlight
+        expiresAt:
+          type: string
+          format: date-time
+          description: Срок действия анонимной сессии в UTC
+
+    Interest:
+      type: object
+      additionalProperties: false
+      required: [id, name]
+      properties:
+        id: {type: integer, minimum: 1, maximum: 15, example: 6}
+        name: {type: string, minLength: 1, maxLength: 60, example: Программирование}
+    InterestCatalog:
+      type: object
+      additionalProperties: false
+      required: [interests]
+      properties:
+        interests:
+          type: array
+          minItems: 15
+          maxItems: 15
+          items: {$ref: '#/components/schemas/Interest'}
+    InterestSelectionInput:
+      type: object
+      additionalProperties: false
+      required: [interestIds]
+      properties:
+        interestIds:
+          type: array
+          minItems: 1
+          maxItems: 5
+          uniqueItems: true
+          items: {type: integer, minimum: 1, maximum: 15}
+          example: [1, 6, 7]
+    InterestSelection:
+      type: object
+      additionalProperties: false
+      required: [interestIds]
+      properties:
+        interestIds:
+          type: array
+          minItems: 0
+          maxItems: 5
+          uniqueItems: true
+          description: Пустой массив возможен только у нового пользователя до первого выбора.
+          items: {type: integer, minimum: 1, maximum: 15}
+          example: [1, 6, 7]
+    CreateMatchSearch:
+      type: object
+      additionalProperties: false
+      properties:
+        nextChatId:
+          type: string
+          format: uuid
+          description: Передать только при нажатии «Следующий» в активном временном чате.
+          example: 22222222-2222-4222-8222-222222222222
+    MatchSearch:
+      type: object
+      additionalProperties: false
+      required: [id, status, expanded, startedAt, canExpandAt]
+      properties:
+        id: {type: string, format: uuid, example: '33333333-3333-4333-8333-333333333333'}
+        status: {type: string, enum: [searching], example: searching}
+        expanded: {type: boolean, example: false}
+        startedAt: {type: string, format: date-time, example: '2026-11-07T12:00:00Z'}
+        canExpandAt: {type: string, format: date-time, example: '2026-11-07T12:00:30Z'}
+    ExpandMatchSearch:
+      type: object
+      additionalProperties: false
+      required: [expanded]
+      properties:
+        expanded: {type: boolean, enum: [true], example: true}
+
+    Chat:
+      type: object
+      additionalProperties: false
+      required: [ id, peerNickname, status, startedAt, endedAt ]
+      properties:
+        id:
+          type: string
+          format: uuid
+        peerNickname:
+          type: string
+          minLength: 3
+          maxLength: 24
+          description: |
+            Nickname второго участника относительно
+            текущего авторизованного пользователя.
+          example: coffee_addict
+        status:
+          type: string
+          enum: [ active, saved, ended ]
+        startedAt:
+          type: string
+          format: date-time
+        endedAt:
+          type: string
+          format: date-time
+          nullable: true
+
+    ChatList:
+      type: object
+      additionalProperties: false
+      required: [chats]
+      properties:
+        chats:
+          type: array
+          items: {$ref: '#/components/schemas/Chat'}
+    Message:
+      type: object
+      additionalProperties: false
+      required: [id, chatId, senderId, text, sentAt]
+      properties:
+        id: {type: string, format: uuid, example: '55555555-5555-4555-8555-555555555555'}
+        chatId: {type: string, format: uuid, example: '22222222-2222-4222-8222-222222222222'}
+        senderId: {type: string, format: uuid, example: '11111111-1111-4111-8111-111111111111'}
+        text: {type: string, minLength: 1, maxLength: 2000, example: 'Привет!'}
+        sentAt: {type: string, format: date-time, example: '2026-11-07T12:01:00Z'}
+    MessageList:
+      type: object
+      additionalProperties: false
+      required: [messages]
+      properties:
+        messages:
+          type: array
+          items: {$ref: '#/components/schemas/Message'}
+    CreateChatMessage:
+      type: object
+      additionalProperties: false
+      required: [text]
+      properties:
+        text:
+          type: string
+          minLength: 1
+          maxLength: 2000
+          description: >-
+            Исходный текст не длиннее 2000 Unicode code points, включая
+            крайние пробельные символы. После trim строка должна быть непустой.
+            Проверка выполняется сервером.
+          pattern: '.*\S.*'
+          example: Привет! Тоже любишь программирование?
+    SaveRequest:
+      type: object
+      additionalProperties: false
+      required: [id, chatId, initiatedById, status, createdAt, chatSaved]
+      properties:
+        id: {type: string, format: uuid, example: '66666666-6666-4666-8666-666666666666'}
+        chatId: {type: string, format: uuid, example: '22222222-2222-4222-8222-222222222222'}
+        initiatedById: {type: string, format: uuid, description: UUID инициатора предложения}
+        status: {type: string, enum: [pending, accepted, declined, cancelled], example: pending}
+        createdAt: {type: string, format: date-time, example: '2026-11-07T12:02:00Z'}
+        chatSaved: {type: boolean, example: false}
+    SaveRequestDecision:
+      type: object
+      additionalProperties: false
+      required: [decision]
+      properties:
+        decision: {type: string, enum: [accepted, declined], example: accepted}
+    CreateReport:
+      type: object
+      additionalProperties: false
+      required: [chatId, reason]
+      description: |
+        messageId не передаётся для жалобы на активный временный чат,
+        но обязателен для жалобы на сохранённый чат. Это условие
+        зависит от статуса чата и дополнительно проверяется сервером.
+      properties:
+        chatId: {type: string, format: uuid, example: '22222222-2222-4222-8222-222222222222'}
+        messageId: {type: string, format: uuid, example: '55555555-5555-4555-8555-555555555555'}
+        reason: {type: string, enum: [insults, spam, inappropriate_content, other], example: spam}
+    Report:
+      type: object
+      additionalProperties: false
+      required: [id, chatId, messageId, reason, status, createdAt, reviewedAt]
+      properties:
+        id: {type: string, format: uuid, example: '77777777-7777-4777-8777-777777777777'}
+        chatId: {type: string, format: uuid, example: '22222222-2222-4222-8222-222222222222'}
+        messageId: {type: string, format: uuid, nullable: true, example: null}
+        reason: {type: string, enum: [insults, spam, inappropriate_content, other], example: spam}
+        status: {type: string, enum: [pending, resolved, rejected], example: pending}
+        createdAt: {type: string, format: date-time, example: '2026-11-07T12:05:00Z'}
+        reviewedAt: {type: string, format: date-time, nullable: true, example: null}
+    ReportList:
+      type: object
+      additionalProperties: false
+      required: [reports]
+      properties:
+        reports:
+          type: array
+          items: {$ref: '#/components/schemas/Report'}
+    ReportDetail:
+      type: object
+      additionalProperties: false
+      required: [report, evidence]
+      properties:
+        report: {$ref: '#/components/schemas/Report'}
+        evidence:
+          type: array
+          items: {$ref: '#/components/schemas/Message'}
+    ReviewReport:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status: {type: string, enum: [resolved, rejected], example: resolved}
+    ApiError:
+      type: object
+      additionalProperties: false
+      required: [code, message]
+      properties:
+        code: {type: string, minLength: 1, maxLength: 80, example: VALIDATION_ERROR}
+        message: {type: string, minLength: 1, maxLength: 500, example: 'Необходимо выбрать от 1 до 5 интересов'}
+        details:
+          type: object
+          additionalProperties: {type: string}
+          description: Детали ошибок по отдельным полям, если применимо.
+          example: {interestIds: 'Необходимо выбрать от 1 до 5 уникальных ID'}
+  responses:
+    BadRequest:
+      description: Ошибка валидации запроса
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ApiError'}
+          example:
+            code: VALIDATION_ERROR
+            message: Некорректные данные запроса
+            details: {interestIds: 'Необходимо выбрать от 1 до 5 интересов'}
+    Unauthorized:
+      description: Отсутствует или недействительна анонимная сессия либо ключ администратора
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ApiError'}
+          example: {code: UNAUTHORIZED, message: Требуется авторизация}
+    NotFound:
+      description: Ресурс не найден либо недоступен текущему пользователю
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ApiError'}
+          example: {code: NOT_FOUND, message: Ресурс не найден}
+    Conflict:
+      description: Операция недопустима в текущем состоянии
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ApiError'}
+          example: {code: INVALID_STATE, message: Операция недоступна в текущем состоянии}
+    InternalError:
+      description: Внутренняя ошибка сервера
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ApiError'}
+          example: {code: INTERNAL_ERROR, message: Внутренняя ошибка сервера}
+
+x-signalr-contract:
+  description: |
+    Контракт взаимодействия в реальном времени итерации 03_core.
+    REST API создаёт ресурсы и сохраняет сообщения в PostgreSQL;
+    SignalR доставляет уведомления участникам. Сервер проверяет ту же
+    анонимную cookie при подключении к хабу. После переподключения
+    фронтенд сверяет состояние через REST, чтобы не потерять события.
+    Для восстановления активного временного чата вызывается GET /api/chats/active;
+    после получения chatId загружаются сообщения через REST.
+    При восстановлении активного чата клиент также запрашивает
+    GET /api/chats/{chatId}/save-requests для восстановления ожидающего
+    предложения на сохранение знакомства.
+    Возможность расширенного поиска показывается по canExpandAt,
+    без дополнительного события SignalR.
+  hub: /hubs/chat
+  clientToServer: []
+  serverToClient:
+    - event: MatchFound
+      payload:
+        chatId: uuid
+      description: Для пользователя найден собеседник, создан временный чат
+    - event: MessageCreated
+      payload:
+        chatId: uuid
+        messageId: uuid
+      description: В чате появилось сохранённое сообщение; полные данные доступны через REST
+    - event: SaveRequestCreated
+      payload:
+        chatId: uuid
+        requestId: uuid
+      description: Создано предложение сохранения; уведомляются оба участника
+    - event: SaveRequestUpdated
+      payload:
+        chatId: uuid
+        requestId: uuid
+        status: accepted | declined | cancelled
+      description: Изменилось решение по сохранению знакомства
+    - event: ChatEnded
+      payload:
+        chatId: uuid
+      description: Чат завершён или сохранённое знакомство удалено; временный чат также завершается после истечения окна переподключения
+    - event: ChatSaved
+      payload:
+        chatId: uuid
+      description: Взаимное согласие получено, история стала постоянной
+  connectionRules:
+    disconnectGraceSeconds: 15
+    activeChatsAfterBackendRestart: При запуске оставшиеся временные активные чаты завершаются; сохранённые чаты и их сообщения сохраняются.

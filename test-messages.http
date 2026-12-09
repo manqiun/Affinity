@@ -1,0 +1,30 @@
+﻿
+@chatId = 00000000-0000-0000-0000-000000000000
+
+### Попытка прочитать чужую переписку
+GET http://localhost:5000/api/chats/{{chatId}}/messages
+
+### Попытка отправить сообщение в чужой чат
+POST http://localhost:5000/api/chats/{{chatId}}/messages
+Content-Type: application/json
+
+{
+    "text": "Привет!"
+}
+
+### Попытка отправить пустое сообщение
+POST http://localhost:5000/api/chats/{{chatId}}/messages
+Content-Type: application/json
+
+{
+    "text": ""
+}
+
+### Попытка отправить только пробелы
+POST http://localhost:5000/api/chats/{{chatId}}/messages
+Content-Type: application/json
+
+{
+    "text": "   "
+}
+

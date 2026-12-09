@@ -1,0 +1,2 @@
+### SignalR negotiation
+POST http://localhost:5000/hubs/chat/negotiate?negotiateVersion=1

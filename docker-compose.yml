@@ -1,0 +1,18 @@
+
+services:
+  postgres:
+    image: postgres:18
+    container_name: affinity-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: affinity
+      POSTGRES_USER: affinity
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-affinity_dev_password}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - affinity_pgdata:/var/lib/postgresql
+      - ./docs/data/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+
+volumes:
+  affinity_pgdata:
